@@ -264,7 +264,9 @@ def test_route_limit_definitions_unchanged():
         # pre-existing notification limits are unchanged.
         "routes/notifications.py": ["60 per minute", "10 per minute",
                                     "30 per minute"],
-        "routes/watch.py": ["60 per minute"] * 6,
+        # Watch-server reporting added one rate-limited endpoint (20/minute);
+        # the six pre-existing Continue Watching limits are unchanged.
+        "routes/watch.py": ["20 per minute"] + ["60 per minute"] * 6,
         "routes/recommendations.py": ["60 per minute"],
         "routes/diary.py": ["60 per minute"],
         "routes/tags.py": ["60 per minute"],
