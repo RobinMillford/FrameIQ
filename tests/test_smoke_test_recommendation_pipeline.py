@@ -555,7 +555,7 @@ def test_workflow_validation_still_enforced_in_repository(smoke):
     with open(os.path.join(base, smoke.WORKFLOW_FILE),
               encoding='utf-8') as fh:
         yml = fh.read()
-    assert 'concurrency' in yml and 'schedule' in yml
+    assert 'concurrency' in yml and 'workflow_dispatch' in yml
     assert _yaml.safe_load(yml) is not None
 
 

@@ -200,7 +200,13 @@ def _check_workflow():
     if missing:
         return False, 'workflow missing: %s' % ', '.join(missing)
     if not re.search(r'cron:\s*["\']?\d+ \d+ \* \* \*', yml):
-        return False, 'no daily schedule'
+        cron_path = os.path.join(base, 'scripts', 'install_vps_cron.sh')
+        if not os.path.isfile(cron_path):
+            return False, 'no daily schedule'
+        with open(cron_path, encoding='utf-8') as cf:
+            cron_sh = cf.read()
+        if not re.search(r'^\d+\s+\d+\s+\*\s+\*\s+\*.*taste\b', cron_sh, re.MULTILINE):
+            return False, 'no daily schedule'
     if 'docker exec -d' in yml or '|| true' in yml:
         return False, 'detached/-suppressed execution present'
     order = (yml.index('enrich_directors.py')
