@@ -358,6 +358,9 @@ jobs:
   # tests additionally refuse to run at all if the URL is not local, so this
   # job cannot be pointed at production even by a mistaken variable.
   postgres-migrations:
+    # Run on main and PRs targeting main (before deploy.yml can deploy), rather
+    # than on every feature-branch push. Runs in parallel with `test` (~1 min).
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -384,6 +387,11 @@ jobs:
           # container. It makes no git or API call after checkout, so the
           # credential is not needed and is not persisted.
           persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11'
+          cache: 'pip'
 
       - name: Install dependencies
         run: |
