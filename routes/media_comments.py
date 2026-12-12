@@ -33,7 +33,9 @@ def add_media_comment(media_id):
         return jsonify({'error': 'content and media_type are required'}), 400
     
     content = data['content'].strip()
-    media_type = data['media_type']
+    media_type = str(data['media_type']).strip()
+    if media_type not in ('movie', 'tv', 'anime'):
+        return jsonify({'error': 'Invalid media_type'}), 400
     
     if not content:
         return jsonify({'error': 'Comment cannot be empty'}), 400

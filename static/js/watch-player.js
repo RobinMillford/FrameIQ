@@ -17,6 +17,7 @@
         'allow-scripts allow-same-origin allow-forms allow-presentation allow-encrypted-media';
     const SHIELD_STORAGE_KEY = 'fiq_ad_shield';
     const AUTONEXT_STORAGE_KEY = 'fiq_auto_next';
+    const ANIME_AUDIO_STORAGE_KEY = 'fiq_anime_audio';
     const STALL_TIMEOUT_MS = 10000;
     const MIN_RESUME_SECONDS = 15;
     const AUTO_WATCH_RATIO = 0.85;
@@ -100,6 +101,10 @@
         const lightsBtn = document.getElementById('lights-btn');
         const resumeBtn = document.getElementById('resume-btn');
         const resumeLabel = document.getElementById('resume-label');
+        const reportBtn = document.getElementById('report-server-btn');
+        const subsDrawer = document.getElementById('subtitles-drawer');
+        const subsBtn = document.getElementById('subs-btn');
+        const reportedKeys = new Set();
 
         const resumeKey = opts.mediaType === 'movie'
             ? `fiq_resume_movie_${opts.tmdbId}`
@@ -201,6 +206,70 @@
 
             document.querySelectorAll('#source-switcher .src-btn, #theater-bar .src-btn')
                 .forEach((b) => b.classList.toggle('active', b.dataset.key === key));
+            if (reportBtn) {
+                const alreadyReported = reportedKeys.has(key);
+                reportBtn.disabled = alreadyReported;
+                reportBtn.classList.toggle('opacity-50', alreadyReported);
+            }
+        }
+
+        function reportCurrentServer() {
+            const key = activeKey;
+            if (!key || reportedKeys.has(key)) return;
+            reportedKeys.add(key);
+            if (reportBtn) {
+                reportBtn.disabled = true;
+                reportBtn.classList.add('opacity-50');
+            }
+            fetch('/api/watch/report-server', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': getCsrf(),
+                },
+                body: JSON.stringify({
+                    provider: key,
+                    media_type: opts.mediaType || 'movie',
+                    tmdb_id: opts.tmdbId,
+                }),
+            })
+            .then((r) => r.json())
+            .then((res) => {
+                const btn = document.querySelector(`#source-switcher .src-btn[data-key="${key}"]`);
+                if (btn && !btn.querySelector('.srv-warn')) {
+                    const warn = document.createElement('span');
+                    warn.className = 'srv-warn ml-1 text-[10px] text-amber-300';
+                    warn.title = `${res.reports || 1} issue report(s) in last 24h`;
+                    warn.textContent = '⚠';
+                    btn.appendChild(warn);
+                }
+                showToast('Server reported — switching to backup server');
+                tryNextSource();
+            })
+            .catch(() => {
+                showToast('Switching to backup server');
+                tryNextSource();
+            });
+        }
+
+        function toggleSubtitlesMenu(force) {
+            if (!subsDrawer) return;
+            const open = force === undefined ? subsDrawer.classList.contains('hidden') : Boolean(force);
+            subsDrawer.classList.toggle('hidden', !open);
+            if (subsBtn) {
+                subsBtn.classList.toggle('active', open);
+                subsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            }
+        }
+
+        function setAnimeAudio(mode) {
+            const clean = mode === 'dub' ? 'dub' : 'sub';
+            try { localStorage.setItem(ANIME_AUDIO_STORAGE_KEY, clean); } catch { /* ignore */ }
+            document.querySelectorAll('[data-audio-mode]').forEach((el) => {
+                const isSel = el.dataset.audioMode === clean;
+                el.classList.toggle('active', isSel);
+                el.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+            });
         }
 
         function tryNextSource() {
@@ -353,10 +422,21 @@
         }
         updateResumeButton(currentPos);
 
+        // Restore Anime Sub/Dub preference if present on page
+        try {
+            const savedAudio = localStorage.getItem(ANIME_AUDIO_STORAGE_KEY);
+            if (savedAudio === 'sub' || savedAudio === 'dub') {
+                setAnimeAudio(savedAudio);
+            }
+        } catch { /* ignore */ }
+
         return {
             switchSource,
             tryNextSource,
             reloadCurrent,
+            reportCurrentServer,
+            toggleSubtitlesMenu,
+            setAnimeAudio,
             toggleAdShield,
             toggleTheater,
             toggleLights,

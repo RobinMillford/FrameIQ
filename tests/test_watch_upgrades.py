@@ -56,6 +56,11 @@ class TestResumeAndControls:
             'ad-shield-btn',
             'lights-btn',
             'resume-btn',
+            'subs-btn',
+            'subtitles-drawer',
+            'opensubtitles.org',
+            'subdl.com',
+            'report-server-btn',
             'player-stall',
             'watch-player.js',
             'media-comments.js',
@@ -90,6 +95,12 @@ class TestResumeAndControls:
             'ad-shield-btn',
             'lights-btn',
             'resume-btn',
+            'subs-btn',
+            'subtitles-drawer',
+            'report-server-btn',
+            'tab-ep-comments',
+            'tab-all-comments',
+            'data-episode-tag="S2E3"',
             'player-stall',
             'watch-player.js',
             'media-comments.js',
@@ -98,6 +109,79 @@ class TestResumeAndControls:
             'https://www.vidy.st/tv/1396/2/3?progress=95',
         ):
             assert token in html, f'missing {token!r} in watch_tv.html'
+
+    def test_watch_tv_anime_renders_sub_dub_toggle(self, client, monkeypatch):
+        monkeypatch.setattr('api.tmdb_client.fetch_tv_show_details', _mock_show)
+        r = client.get('/watch/tv/37854/1/1?type=anime')
+        assert r.status_code == 200
+        html = r.get_data(as_text=True)
+        assert 'data-audio-mode="sub"' in html
+        assert 'data-audio-mode="dub"' in html
+
+
+class TestServerReporting:
+    def test_report_server_records_and_surfaces_warning(self, client, monkeypatch):
+        from api import stream_providers as sp
+        sp._server_reports.clear()
+
+        resp = client.post('/api/watch/report-server', json={
+            'provider': 'rive',
+            'media_type': 'movie',
+            'tmdb_id': 603,
+        })
+        assert resp.status_code == 200
+        body = resp.get_json()
+        assert body['success'] is True
+        assert body['provider'] == 'rive'
+        assert body['reports'] == 1
+
+        monkeypatch.setattr('api.tmdb_client.fetch_movie_details', _mock_movie)
+        page = client.get('/watch/movie/603')
+        assert page.status_code == 200
+        assert 'srv-warn' in page.get_data(as_text=True)
+        sp._server_reports.clear()
+
+    def test_report_server_rejects_invalid_inputs(self, client):
+        assert client.post('/api/watch/report-server', json={
+            'provider': 'evil',
+            'media_type': 'movie',
+            'tmdb_id': 603,
+        }).status_code == 400
+
+        assert client.post('/api/watch/report-server', json={
+            'provider': 'rive',
+            'media_type': 'movie',
+            'tmdb_id': 'bad',
+        }).status_code == 400
+
+        assert client.post('/api/watch/report-server', json={
+            'provider': 'rive',
+            'media_type': 'invalid',
+            'tmdb_id': 603,
+        }).status_code == 400
+
+
+class TestMediaCommentValidation:
+    def test_comment_rejects_invalid_media_type(self, client, db, app):
+        from models import User
+        from sqlalchemy import text
+        with app.app_context():
+            u = User(username='cvalidator', email='cval@example.com', email_verified=True)
+            u.set_password('ValidPass1')
+            db.session.add(u)
+            db.session.commit()
+            uid = u.id
+        try:
+            client.post('/login', data={'username': 'cvalidator', 'password': 'ValidPass1'})
+            resp = client.post('/api/media/603/comments', json={
+                'content': 'Hello',
+                'media_type': 'invalid_type',
+            })
+            assert resp.status_code == 400
+        finally:
+            with app.app_context():
+                db.session.execute(text('DELETE FROM "user" WHERE id = :uid'), {'uid': uid})
+                db.session.commit()
 
 
 class TestWatchPlayerJsHelpers:

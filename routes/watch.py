@@ -16,6 +16,7 @@ from models import db, MediaItem, user_watchlist
 from extensions import limiter
 from api.stream_providers import (
     PROVIDERS, DEFAULT_PROVIDER, ALLOWED_ORIGINS, get_sources,
+    report_server_issue,
 )
 from utils.request_guard import expensive_page_limit
 from api import continue_watching as cw
@@ -163,6 +164,34 @@ def continue_watching_list():
     """Canonical Continue Watching entries for the current user."""
     entries = cw.continue_watching_entries(current_user.id)
     return jsonify({'items': entries}), 200
+
+
+@watch_bp.route('/api/watch/report-server', methods=['POST'])
+@limiter.limit("20 per minute")
+def report_watch_server():
+    """Record a broken/buffering server report for a title."""
+    data = request.get_json(silent=True) or {}
+    provider = (data.get('provider') or '').strip()
+    media_type = (data.get('media_type') or 'movie').strip()
+    try:
+        tmdb_id = int(data.get('tmdb_id'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid tmdb_id'}), 400
+    if provider not in PROVIDERS:
+        return jsonify({'error': 'Unknown provider'}), 400
+    if media_type not in ('movie', 'tv', 'anime') or tmdb_id <= 0:
+        return jsonify({'error': 'Invalid media reference'}), 400
+
+    reports = report_server_issue(provider, media_type, tmdb_id)
+    logger.warning(
+        "Watch server reported: provider=%s media=%s:%s reports_24h=%s",
+        provider, media_type, tmdb_id, reports,
+    )
+    return jsonify({
+        'success': True,
+        'provider': provider,
+        'reports': reports,
+    }), 200
 
 
 @watch_bp.route('/api/continue-watching/movie/<int:tmdb_id>/start',

@@ -178,7 +178,7 @@
         #toast.show { transform: translateY(0); opacity: 1; }
     </style>
 </head>
-<body data-media-id="{{ tmdb_id }}" data-media-type="tv">
+<body data-media-id="{{ tmdb_id }}" data-media-type="tv" data-episode-tag="S{{ season }}E{{ episode }}">
 
 <!-- ── Backdrop hero ── -->
 <div id="backdrop-hero">
@@ -250,11 +250,22 @@
                     <span class="text-xs text-[var(--text-mid)] uppercase tracking-wide mr-1">Servers</span>
                     {% for src in sources %}
                     <button onclick="switchSource('{{ src.key }}')" data-key="{{ src.key }}"
+                            title="{{ src.quality }}{% if src.notes %} · {{ src.notes }}{% endif %}"
                             class="src-btn text-xs px-3.5 py-1.5 rounded-full font-medium
                                    {% if src.key == active_provider %}active{% endif %}">
-                        {{ src.label }}
+                        {{ src.label }}{% if src.reports %}<span class="srv-warn ml-1 text-[10px] text-amber-300" title="{{ src.reports }} issue report(s) in last 24h">⚠</span>{% endif %}
                     </button>
                     {% endfor %}
+                    {% if media_type == 'anime' or (show.genres and 'Animation' in show.genres) %}
+                    <div class="inline-flex items-center rounded-full bg-white/5 border border-white/10 p-0.5 text-[11px]" role="group" aria-label="Audio preference">
+                        <button type="button" data-audio-mode="sub" aria-pressed="true"
+                                onclick="playerCtrl && playerCtrl.setAnimeAudio('sub'); showToast('Audio preference: Sub');"
+                                class="ctrl-btn active border-0 px-2.5 py-1 rounded-full">Sub</button>
+                        <button type="button" data-audio-mode="dub" aria-pressed="false"
+                                onclick="playerCtrl && playerCtrl.setAnimeAudio('dub'); showToast('Audio preference: Dub (switch audio inside player if supported)');"
+                                class="ctrl-btn border-0 px-2.5 py-1 rounded-full">Dub</button>
+                    </div>
+                    {% endif %}
                     <div class="ml-auto flex flex-wrap items-center gap-1.5">
                         <button id="prev-ep-btn" onclick="playPrevEpisode()" disabled title="Previous Episode (P)"
                                 class="ctrl-btn flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-full">
@@ -273,6 +284,16 @@
                                 class="hidden ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
                             <i class="fas fa-history text-[var(--accent)]"></i><span id="resume-label">Resume</span>
                         </button>
+                        <button id="subs-btn" onclick="playerCtrl && playerCtrl.toggleSubtitlesMenu()" aria-expanded="false"
+                                title="Find external subtitles (OpenSubtitles / SubDL)"
+                                class="ctrl-btn flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-full">
+                            <i class="far fa-closed-captioning"></i>
+                        </button>
+                        <button id="report-server-btn" onclick="playerCtrl && playerCtrl.reportCurrentServer()"
+                                title="Report active server as broken &amp; switch to backup"
+                                class="ctrl-btn flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-full">
+                            <i class="fas fa-flag text-amber-400"></i>
+                        </button>
                         <button id="ad-shield-btn" onclick="playerCtrl && playerCtrl.toggleAdShield()" aria-pressed="false"
                                 title="Ad Shield (S) — blocks embed popups &amp; redirects; turn off if a server refuses to play"
                                 class="ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
@@ -287,6 +308,27 @@
                                 class="ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
                             <i class="fas fa-expand"></i><span class="hidden sm:inline">Theater</span>
                         </button>
+                    </div>
+                </div>
+
+                <!-- External subtitles drawer -->
+                {% set ep_query = show.name ~ ' S' ~ ('%02d'|format(season)) ~ 'E' ~ ('%02d'|format(episode)) %}
+                <div id="subtitles-drawer" class="hidden mb-3 bg-white/5 border border-white/10 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span class="text-gray-300">
+                        <i class="far fa-closed-captioning text-[var(--accent)] mr-1.5"></i>
+                        Find external subtitles for <strong>{{ ep_query }}</strong>:
+                    </span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <a href="https://www.opensubtitles.org/en/search2/sublanguageid-all/moviename-{{ ep_query | urlencode }}"
+                           target="_blank" rel="noopener noreferrer"
+                           class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors">
+                            OpenSubtitles ↗
+                        </a>
+                        <a href="https://subdl.com/search/{{ show.name | urlencode }}"
+                           target="_blank" rel="noopener noreferrer"
+                           class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors">
+                            SubDL ↗
+                        </a>
                     </div>
                 </div>
 
@@ -385,9 +427,21 @@
 
             <!-- Comments section -->
             <div id="comments-section" class="mt-8 bg-black/40 border border-white/10 rounded-xl p-5">
-                <h2 class="text-base font-semibold text-white mb-4 flex items-center gap-2">
-                    <i class="far fa-comments text-[var(--accent)]"></i> Show Discussion
-                </h2>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <h2 class="text-base font-semibold text-white flex items-center gap-2">
+                        <i class="far fa-comments text-[var(--accent)]"></i> Discussion
+                    </h2>
+                    <div class="inline-flex rounded-lg bg-white/5 border border-white/10 p-0.5 text-xs" role="tablist">
+                        <button type="button" id="tab-ep-comments" onclick="switchCommentScope(true)"
+                                class="ctrl-btn active border-0 px-3 py-1 rounded-md">
+                            S{{ season }}E{{ episode }}
+                        </button>
+                        <button type="button" id="tab-all-comments" onclick="switchCommentScope(false)"
+                                class="ctrl-btn border-0 px-3 py-1 rounded-md">
+                            All Show
+                        </button>
+                    </div>
+                </div>
                 {% if current_user.is_authenticated %}
                 <form id="comment-form" class="mb-5">
                     <textarea id="comment-input" rows="3" maxlength="5000"
@@ -524,6 +578,14 @@
     function toggleTheater(on) { if (playerCtrl) playerCtrl.toggleTheater(on); }
     function showToast(msg)    { if (playerCtrl) playerCtrl.showToast(msg); }
     function getCsrf()         { return playerCtrl ? playerCtrl.getCsrf() : ''; }
+
+    function switchCommentScope(episodeOnly) {
+        const epTab = document.getElementById('tab-ep-comments');
+        const allTab = document.getElementById('tab-all-comments');
+        if (epTab) epTab.classList.toggle('active', episodeOnly);
+        if (allTab) allTab.classList.toggle('active', !episodeOnly);
+        if (window.commentsManager) window.commentsManager.setEpisodeFilter(episodeOnly);
+    }
 
     function updateAutoNextBtn() {
         const btn = document.getElementById('autonext-btn');
