@@ -1,8 +1,11 @@
+# Daily schedule (02:00 UTC / 08:00 AM Asia/Dhaka) runs directly on the VPS via
+# scripts/install_vps_cron.sh + scripts/run_nightly_maintenance.sh so GitHub
+# Actions does not waste runner minutes or auto-disable on 60-day inactivity.
+# Manual triggers remain available below via workflow_dispatch.
+
 name: Sync Upcoming TV Episodes
 
 on:
-  schedule:
-    - cron: '0 2 * * *'   # daily 8:00 AM Bangladesh Time (UTC+6)
   workflow_dispatch:
   push:
     branches: [main]

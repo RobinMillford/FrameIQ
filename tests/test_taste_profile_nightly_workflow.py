@@ -57,19 +57,19 @@ def test_workflow_file_exists():
     assert _WORKFLOW.is_file()
 
 
-def test_has_schedule_trigger(wf):
-    assert "schedule" in wf["on"]
-    crons = [t["cron"] for t in wf["on"]["schedule"]]
-    assert crons == ['30 19 * * *']  # 19:30 UTC == 01:30 Asia/Dhaka
+def test_has_no_github_schedule_trigger(wf):
+    # Daily schedule moved to VPS cron (scripts/install_vps_cron.sh) so GitHub
+    # Actions does not auto-disable on 60-day inactivity or drift by 14+ hours.
+    assert "schedule" not in wf["on"]
 
 
-def test_cron_is_at_most_daily(wf):
-    for t in wf["on"]["schedule"]:
-        fields = t["cron"].split()
-        assert len(fields) == 5
-        # Any single-field-only frequency guard: minute+hour fixed means
-        # at most once per day.
-        assert fields[0] == '30' and fields[1] == '19'
+def test_vps_cron_covers_nightly_schedule():
+    cron_installer = Path("scripts/install_vps_cron.sh").read_text()
+    runner = Path("scripts/run_nightly_maintenance.sh").read_text()
+    assert "30 1 * * *" in cron_installer
+    assert "CRON_TZ=Asia/Dhaka" in cron_installer
+    for script in (_ENRICH, _COMPUTE, _VERIFY, _ANALYZE):
+        assert script in runner
 
 
 def test_schedule_documented_in_utc_and_dhaka(raw):
@@ -249,10 +249,11 @@ def test_no_push_trigger_for_taste_recomputation(wf):
     assert "push" not in wf["on"]
 
 
-def test_existing_scheduled_workflow_is_the_only_other_schedule():
-    # The repo's only other schedule remains sync-upcoming-episodes.
+def test_existing_sync_workflow_has_no_github_schedule():
+    # Neither workflow relies on GitHub Actions `schedule:` anymore; both use VPS cron.
     sync = _SYNC.read_text()
-    assert "cron:" in sync
+    assert "schedule:" not in sync
+    assert "workflow_dispatch:" in sync
     assert _COMPUTE not in sync and _VERIFY not in sync
 
 
@@ -348,17 +349,13 @@ def test_enrichment_failure_blocks_compute(wf):
     assert "continue-on-error" not in steps[compute_idx]
 
 
-def test_no_new_scheduler_introduced():
-    # Scheduled-workflow allow-list. Feature 10B added one deliberate
-    # entry: sync-watchlist-release-data.yml (bounded watchlist movie
-    # release sync for the unified calendar). Everything else stays
-    # forbidden — no director/feedback/recommendation analytics jobs.
+def test_no_github_scheduler_present():
+    # Daily schedules run on the VPS (scripts/install_vps_cron.sh), not GitHub Actions.
     workflow_dir = _WORKFLOW.parent
     scheduled = [p.name for p in workflow_dir.glob("*.yml")
-                 if "cron:" in p.read_text()]
-    assert sorted(scheduled) == ["sync-upcoming-episodes.yml",
-                                 "sync-watchlist-release-data.yml",
-                                 "taste-profile-nightly.yml"]
+                 if "schedule" in (yaml.safe_load(p.read_text()).get("on")
+                                   or yaml.safe_load(p.read_text()).get(True) or {})]
+    assert scheduled == []
     assert not (workflow_dir / "director-enrichment.yml").exists()
     assert not (workflow_dir / "director-nightly.yml").exists()
 
@@ -458,23 +455,21 @@ def test_analytics_step_runs_all_variants_identically(wf):
     assert len(_steps(wf)) == 4
 
 
-def test_schedule_and_concurrency_unchanged(wf):
-    assert [t["cron"] for t in wf["on"]["schedule"]] == ['30 19 * * *']
+def test_manual_dispatch_and_concurrency_unchanged(wf):
+    assert "workflow_dispatch" in wf["on"]
+    assert "schedule" not in wf["on"]
     assert wf["concurrency"] == {"group": "taste-profile-nightly",
                                  "cancel-in-progress": False}
     assert wf["jobs"]["recompute-verify"]["timeout-minutes"] == 45
 
 
-def test_no_new_scheduler_introduced_phase18():
-    # Allow-list updated for Feature 10B (see
-    # test_no_new_scheduler_introduced above): the watchlist release
-    # sync is the one sanctioned addition; still no analytics jobs.
+def test_no_github_scheduler_present_phase18():
+    # Scheduling moved to VPS cron; zero GitHub Actions cron triggers remain.
     workflow_dir = _WORKFLOW.parent
     scheduled = [p.name for p in workflow_dir.glob("*.yml")
-                 if "cron:" in p.read_text()]
-    assert sorted(scheduled) == ["sync-upcoming-episodes.yml",
-                                 "sync-watchlist-release-data.yml",
-                                 "taste-profile-nightly.yml"]
+                 if "schedule" in (yaml.safe_load(p.read_text()).get("on")
+                                   or yaml.safe_load(p.read_text()).get(True) or {})]
+    assert scheduled == []
     assert not (workflow_dir / "feedback-analytics.yml").exists()
     assert not (workflow_dir / "recommendation-analytics.yml").exists()
 
