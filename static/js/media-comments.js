@@ -31,6 +31,19 @@ class MediaCommentsManager {
         return window.FrameIQDOM;
     }
 
+    /** Resolve CSRF token for standalone pages that do not extend base.html. */
+    csrfHeaders(extra = {}) {
+        const headers = Object.assign({}, extra);
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta && meta.content) {
+            headers['X-CSRFToken'] = meta.content;
+        } else {
+            const m = document.cookie.match(/csrf_token=([^;]+)/);
+            if (m) headers['X-CSRFToken'] = m[1];
+        }
+        return headers;
+    }
+
     /**
      * A `/profile/<name>` link, or a plain span when the name is unusable.
      *
@@ -154,9 +167,9 @@ class MediaCommentsManager {
         try {
             const response = await fetch(`/api/media/${this.mediaId}/comments`, {
                 method: 'POST',
-                headers: {
+                headers: this.csrfHeaders({
                     'Content-Type': 'application/json'
-                },
+                }),
                 body: JSON.stringify({
                     content: content,
                     media_type: this.mediaType
@@ -188,9 +201,9 @@ class MediaCommentsManager {
         try {
             const response = await fetch(`/api/media/comments/${commentId}`, {
                 method: 'PUT',
-                headers: {
+                headers: this.csrfHeaders({
                     'Content-Type': 'application/json'
-                },
+                }),
                 body: JSON.stringify({
                     content: newContent
                 })
@@ -214,7 +227,8 @@ class MediaCommentsManager {
 
         try {
             const response = await fetch(`/api/media/comments/${commentId}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: this.csrfHeaders()
             });
 
             if (response.ok) {

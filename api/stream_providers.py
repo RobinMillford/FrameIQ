@@ -99,6 +99,7 @@ def get_sources(media_type, tmdb_id, season=None, episode=None, resume_time=0):
         sources.append({
             'key': key,
             'label': PROVIDERS[key]['label'],
+            'resume_param': PROVIDERS[key].get('resume_param', 't'),
             'url': build_embed_url(
                 key, media_type, tmdb_id, season, episode, resume_time
             ),
