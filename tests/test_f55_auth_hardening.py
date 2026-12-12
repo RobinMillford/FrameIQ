@@ -127,17 +127,18 @@ def test_d_replaying_the_token_on_get_is_refused(client, db, app):
 def test_d_every_outstanding_token_dies_on_one_use(client, db, app):
     """Nothing outstanding survives a reset, however many were issued.
 
-    A reset token is a deterministic signature over (email, password-hash
-    fingerprint), so asking for a second reset link before using the first
-    yields the SAME token rather than a second distinct one. That makes the
-    guarantee easy to state exactly: the first use changes the hash, and every
-    token bound to the old hash is dead from that moment.
+    A reset token carries a signed payload over (email, password-hash
+    fingerprint) plus a 1-second-resolution timestamp. Two links issued for the
+    same unchanged account share the exact same payload (and differ at most in
+    timestamp when crossing a second boundary). The first use changes the hash,
+    so every outstanding token bound to the old hash is dead from that moment.
     """
     user = _user(db, 'f55multi')
     first_token = _token_for(user)
     second_token = _token_for(_user_fresh(db, 'f55multi'))
-    assert first_token == second_token, (
-        'precondition: two outstanding links for one account are one token')
+    assert first_token.split('.')[0] == second_token.split('.')[0], (
+        'precondition: two outstanding links for one account bind to the same '
+        'email and password-hash fingerprint')
 
     client.post('/reset-password/%s' % first_token, data={
         'password': 'FirstOne1', 'confirm_password': 'FirstOne1'},
