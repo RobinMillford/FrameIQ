@@ -2,11 +2,25 @@
 // Film page comments functionality
 
 class MediaCommentsManager {
-    constructor(mediaId, mediaType) {
+    constructor(mediaId, mediaType, options = {}) {
         this.mediaId = mediaId;
         this.mediaType = mediaType;
+        this.episodeTag = options.episodeTag || '';
+        this.filterByEpisode = Boolean(this.episodeTag && options.filterByEpisode !== false);
         this.comments = [];
         this.init();
+    }
+
+    setEpisodeFilter(enabled) {
+        this.filterByEpisode = Boolean(enabled && this.episodeTag);
+        this.renderComments();
+    }
+
+    _splitEpisodePrefix(rawContent) {
+        const text = String(rawContent || '');
+        const match = text.match(/^\[(S\d{1,4}E\d{1,4})\]\s*([\s\S]*)$/i);
+        if (!match) return { tag: null, text };
+        return { tag: match[1].toUpperCase(), text: match[2] };
     }
 
     async init() {
@@ -31,6 +45,19 @@ class MediaCommentsManager {
         return window.FrameIQDOM;
     }
 
+    /** Resolve CSRF token for standalone pages that do not extend base.html. */
+    csrfHeaders(extra = {}) {
+        const headers = Object.assign({}, extra);
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta && meta.content) {
+            headers['X-CSRFToken'] = meta.content;
+        } else {
+            const m = document.cookie.match(/csrf_token=([^;]+)/);
+            if (m) headers['X-CSRFToken'] = m[1];
+        }
+        return headers;
+    }
+
     /**
      * A `/profile/<name>` link, or a plain span when the name is unusable.
      *
@@ -52,10 +79,14 @@ class MediaCommentsManager {
         const container = document.getElementById('media-comments-list');
         if (!container) return;
 
-        if (this.comments.length === 0) {
-            container.innerHTML = `
-                <p class="text-gray-400 text-center py-8">No comments yet. Be the first to share your thoughts!</p>
-            `;
+        const visible = this.filterByEpisode && this.episodeTag
+            ? this.comments.filter((c) => this._splitEpisodePrefix(c.content).tag === this.episodeTag.toUpperCase())
+            : this.comments;
+
+        if (visible.length === 0) {
+            container.innerHTML = this.filterByEpisode && this.episodeTag
+                ? `<p class="text-gray-400 text-center py-8">No comments for ${this.episodeTag} yet. Start the episode discussion!</p>`
+                : `<p class="text-gray-400 text-center py-8">No comments yet. Be the first to share your thoughts!</p>`;
             return;
         }
 
@@ -63,7 +94,7 @@ class MediaCommentsManager {
         if (!D) return;   // fail closed rather than build an unsafe string
 
         const frag = document.createDocumentFragment();
-        this.comments.forEach(comment => {
+        visible.forEach(comment => {
             const id = D.safeId(comment.id);
             const username = comment.user ? comment.user.username : '';
             const initial = String(username || '').charAt(0).toUpperCase();
@@ -89,11 +120,19 @@ class MediaCommentsManager {
                 }));
             }
 
+            const parsed = this._splitEpisodePrefix(comment.content);
+            if (parsed.tag) {
+                meta.appendChild(D.el('span', {
+                    class: 'text-[10px] font-semibold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30',
+                    text: parsed.tag,
+                }));
+            }
+
             const body = D.el('div', { class: 'flex-1' }, [
                 meta,
                 D.el('p', {
                     class: 'text-gray-300 whitespace-pre-wrap',
-                    text: D.text(comment.content),
+                    text: D.text(parsed.text),
                 }),
             ]);
 
@@ -145,18 +184,22 @@ class MediaCommentsManager {
         const textarea = document.getElementById('comment-input');
         if (!textarea) return;
 
-        const content = textarea.value.trim();
-        if (!content) {
+        const raw = textarea.value.trim();
+        if (!raw) {
             this.showMessage('Comment cannot be empty', 'error');
             return;
         }
+        const tagPrefix = `[${this.episodeTag.toUpperCase()}] `;
+        const content = (this.filterByEpisode && this.episodeTag && !raw.toUpperCase().startsWith(`[${this.episodeTag.toUpperCase()}]`))
+            ? `${tagPrefix}${raw}`.slice(0, 5000)
+            : raw;
 
         try {
             const response = await fetch(`/api/media/${this.mediaId}/comments`, {
                 method: 'POST',
-                headers: {
+                headers: this.csrfHeaders({
                     'Content-Type': 'application/json'
-                },
+                }),
                 body: JSON.stringify({
                     content: content,
                     media_type: this.mediaType
@@ -188,9 +231,9 @@ class MediaCommentsManager {
         try {
             const response = await fetch(`/api/media/comments/${commentId}`, {
                 method: 'PUT',
-                headers: {
+                headers: this.csrfHeaders({
                     'Content-Type': 'application/json'
-                },
+                }),
                 body: JSON.stringify({
                     content: newContent
                 })
@@ -214,7 +257,8 @@ class MediaCommentsManager {
 
         try {
             const response = await fetch(`/api/media/comments/${commentId}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: this.csrfHeaders()
             });
 
             if (response.ok) {
@@ -262,8 +306,13 @@ let commentsManager;
 document.addEventListener('DOMContentLoaded', () => {
     const mediaId = document.body.dataset.mediaId;
     const mediaType = document.body.dataset.mediaType;
-    
+    const episodeTag = document.body.dataset.episodeTag || '';
+
     if (mediaId && mediaType) {
-        commentsManager = new MediaCommentsManager(mediaId, mediaType);
+        commentsManager = new MediaCommentsManager(mediaId, mediaType, {
+            episodeTag,
+            filterByEpisode: Boolean(episodeTag),
+        });
+        window.commentsManager = commentsManager;
     }
 });

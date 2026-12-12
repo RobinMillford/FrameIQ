@@ -85,10 +85,20 @@
             box-shadow: none;
         }
         body.theater nav, body.theater #tv-info,
+        body.theater #comments-section,
         body.theater .episode-sidebar,
         body.theater #backdrop-hero { display: none !important; }
         body.theater.idle-cursor { cursor: none; }
         body.theater.idle-cursor #theater-bar { opacity: 0; }
+
+        /* Lights-out dimmer */
+        body.lights-off::before {
+            content: ''; position: fixed; inset: 0; z-index: 45;
+            background: rgba(0, 0, 0, .86);
+            pointer-events: none;
+            transition: opacity .25s;
+        }
+        body.lights-off #player-shell { position: relative; z-index: 55; }
 
         /* ── Sidebar ── */
         .episode-sidebar {
@@ -136,11 +146,15 @@
             font-size: 12px; color: #cbd5e1;
         }
 
-        /* Source switcher */
-        .src-btn { transition: all .15s; }
+        /* Source & control buttons */
+        .src-btn, .ctrl-btn { transition: all .15s; }
         .src-btn.active { background: #6366f1; color: white; box-shadow: 0 2px 12px rgba(99,102,241,.4); }
         .src-btn:not(.active) { background: rgba(255,255,255,.07); color: #9ca3af; }
         .src-btn:not(.active):hover { background: rgba(255,255,255,.14); color: white; }
+        .ctrl-btn { background: rgba(255,255,255,.06); color: #9ca3af; border: 1px solid rgba(255,255,255,.08); }
+        .ctrl-btn:hover:not(:disabled) { background: rgba(255,255,255,.14); color: white; }
+        .ctrl-btn:disabled { opacity: .35; cursor: not-allowed; }
+        .ctrl-btn.active { background: rgba(246,183,60,.18); color: #F6B73C; border-color: rgba(246,183,60,.45); }
 
         /* Next ep banner */
         #next-ep-banner {
@@ -164,7 +178,7 @@
         #toast.show { transform: translateY(0); opacity: 1; }
     </style>
 </head>
-<body>
+<body data-media-id="{{ tmdb_id }}" data-media-type="tv" data-episode-tag="S{{ season }}E{{ episode }}">
 
 <!-- ── Backdrop hero ── -->
 <div id="backdrop-hero">
@@ -236,22 +250,106 @@
                     <span class="text-xs text-[var(--text-mid)] uppercase tracking-wide mr-1">Servers</span>
                     {% for src in sources %}
                     <button onclick="switchSource('{{ src.key }}')" data-key="{{ src.key }}"
+                            title="{{ src.quality }}{% if src.notes %} · {{ src.notes }}{% endif %}"
                             class="src-btn text-xs px-3.5 py-1.5 rounded-full font-medium
                                    {% if src.key == active_provider %}active{% endif %}">
-                        {{ src.label }}
+                        {{ src.label }}{% if src.reports %}<span class="srv-warn ml-1 text-[10px] text-amber-300" title="{{ src.reports }} issue report(s) in last 24h">⚠</span>{% endif %}
                     </button>
                     {% endfor %}
-                    <button onclick="toggleTheater()" title="Theater mode (T)"
-                            class="ml-auto flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-white/5 text-[var(--text-mid)] hover:bg-white/10 hover:text-white transition-colors">
-                        <i class="fas fa-expand"></i><span class="hidden sm:inline">Theater</span>
-                    </button>
+                    {% if media_type == 'anime' or (show.genres and 'Animation' in show.genres) %}
+                    <div class="inline-flex items-center rounded-full bg-white/5 border border-white/10 p-0.5 text-[11px]" role="group" aria-label="Audio preference">
+                        <button type="button" data-audio-mode="sub" aria-pressed="true"
+                                onclick="playerCtrl && playerCtrl.setAnimeAudio('sub'); showToast('Audio preference: Sub');"
+                                class="ctrl-btn active border-0 px-2.5 py-1 rounded-full">Sub</button>
+                        <button type="button" data-audio-mode="dub" aria-pressed="false"
+                                onclick="playerCtrl && playerCtrl.setAnimeAudio('dub'); showToast('Audio preference: Dub (switch audio inside player if supported)');"
+                                class="ctrl-btn border-0 px-2.5 py-1 rounded-full">Dub</button>
+                    </div>
+                    {% endif %}
+                    <div class="ml-auto flex flex-wrap items-center gap-1.5">
+                        <button id="prev-ep-btn" onclick="playPrevEpisode()" disabled title="Previous Episode (P)"
+                                class="ctrl-btn flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-full">
+                            <i class="fas fa-step-backward"></i><span class="hidden sm:inline">Prev</span>
+                        </button>
+                        <button id="next-ep-btn" onclick="playNextEpisode()" disabled title="Next Episode (N)"
+                                class="ctrl-btn flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-full">
+                            <span class="hidden sm:inline">Next</span><i class="fas fa-step-forward"></i>
+                        </button>
+                        <button id="autonext-btn" onclick="toggleAutoNext()" aria-pressed="true"
+                                title="Auto-play next episode when current finishes"
+                                class="ctrl-btn active flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-full">
+                            <i class="fas fa-forward"></i><span class="hidden md:inline">Auto-Next</span>
+                        </button>
+                        <button id="resume-btn" onclick="playerCtrl && playerCtrl.resumeSaved()" title="Jump to last saved timestamp"
+                                class="hidden ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
+                            <i class="fas fa-history text-[var(--accent)]"></i><span id="resume-label">Resume</span>
+                        </button>
+                        <button id="subs-btn" onclick="playerCtrl && playerCtrl.toggleSubtitlesMenu()" aria-expanded="false"
+                                title="Find external subtitles (OpenSubtitles / SubDL)"
+                                class="ctrl-btn flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-full">
+                            <i class="far fa-closed-captioning"></i>
+                        </button>
+                        <button id="report-server-btn" onclick="playerCtrl && playerCtrl.reportCurrentServer()"
+                                title="Report active server as broken &amp; switch to backup"
+                                class="ctrl-btn flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-full">
+                            <i class="fas fa-flag text-amber-400"></i>
+                        </button>
+                        <button id="ad-shield-btn" onclick="playerCtrl && playerCtrl.toggleAdShield()" aria-pressed="false"
+                                title="Ad Shield (S) — blocks embed popups &amp; redirects; turn off if a server refuses to play"
+                                class="ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
+                            <i class="fas fa-shield-alt"></i><span class="hidden md:inline">Ad Shield</span>
+                            <span class="shield-state text-[10px] opacity-75">Off</span>
+                        </button>
+                        <button id="lights-btn" onclick="playerCtrl && playerCtrl.toggleLights()" aria-pressed="false" title="Lights out (L)"
+                                class="ctrl-btn flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-full">
+                            <i class="fas fa-lightbulb"></i>
+                        </button>
+                        <button onclick="toggleTheater()" title="Theater mode (T)"
+                                class="ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
+                            <i class="fas fa-expand"></i><span class="hidden sm:inline">Theater</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- External subtitles drawer -->
+                {% set ep_query = show.name ~ ' S' ~ ('%02d'|format(season)) ~ 'E' ~ ('%02d'|format(episode)) %}
+                <div id="subtitles-drawer" class="hidden mb-3 bg-white/5 border border-white/10 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span class="text-gray-300">
+                        <i class="far fa-closed-captioning text-[var(--accent)] mr-1.5"></i>
+                        Find external subtitles for <strong>{{ ep_query }}</strong>:
+                    </span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <a href="https://www.opensubtitles.org/en/search2/sublanguageid-all/moviename-{{ ep_query | urlencode }}"
+                           target="_blank" rel="noopener noreferrer"
+                           class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors">
+                            OpenSubtitles ↗
+                        </a>
+                        <a href="https://subdl.com/search/{{ show.name | urlencode }}"
+                           target="_blank" rel="noopener noreferrer"
+                           class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors">
+                            SubDL ↗
+                        </a>
+                    </div>
                 </div>
 
                 <!-- Player -->
-                <div class="player-wrap rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/10 mb-4">
-                    <div id="player-skeleton">
+                <div class="player-wrap rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/10 mb-2">
+                    <div id="player-skeleton" class="player-skeleton">
                         <i class="fas fa-circle-notch fa-spin text-[var(--accent)] text-xl"></i>
                         <p class="text-xs text-[var(--text-mid)]">Connecting to server…</p>
+                        <div id="player-stall" class="hidden flex flex-col items-center gap-2 mt-2">
+                            <p class="text-[11px] text-amber-300/90">Taking longer than usual…</p>
+                            <div class="flex items-center gap-2">
+                                <button onclick="playerCtrl && playerCtrl.tryNextSource()"
+                                        class="text-xs px-3 py-1.5 rounded-lg bg-[var(--accent)] text-black font-semibold hover:opacity-90 transition-opacity">
+                                    Try Next Server
+                                </button>
+                                <button onclick="playerCtrl && playerCtrl.reloadCurrent()"
+                                        class="text-xs px-3 py-1.5 rounded-lg bg-white/10 text-white hover:bg-white/20 transition-colors">
+                                    Reload
+                                </button>
+                            </div>
+                        </div>
                     </div>
                     <iframe id="player-frame"
                             src="{{ embed_url }}"
@@ -260,6 +358,13 @@
                             referrerpolicy="origin">
                     </iframe>
                 </div>
+                <p class="mb-4 text-[11px] text-[var(--text-mid)]">
+                    Shortcuts: <kbd class="bg-white/10 px-1 rounded">1–{{ sources|length }}</kbd> servers ·
+                    <kbd class="bg-white/10 px-1 rounded">P</kbd>/<kbd class="bg-white/10 px-1 rounded">N</kbd> prev/next ·
+                    <kbd class="bg-white/10 px-1 rounded">S</kbd> ad shield ·
+                    <kbd class="bg-white/10 px-1 rounded">L</kbd> lights ·
+                    <kbd class="bg-white/10 px-1 rounded">T</kbd> theater
+                </p>
             </div>
 
             <!-- Episode info -->
@@ -319,6 +424,46 @@
                 </div>
                 {% endif %}
             </div>
+
+            <!-- Comments section -->
+            <div id="comments-section" class="mt-8 bg-black/40 border border-white/10 rounded-xl p-5">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <h2 class="text-base font-semibold text-white flex items-center gap-2">
+                        <i class="far fa-comments text-[var(--accent)]"></i> Discussion
+                    </h2>
+                    <div class="inline-flex rounded-lg bg-white/5 border border-white/10 p-0.5 text-xs" role="tablist">
+                        <button type="button" id="tab-ep-comments" onclick="switchCommentScope(true)"
+                                class="ctrl-btn active border-0 px-3 py-1 rounded-md">
+                            S{{ season }}E{{ episode }}
+                        </button>
+                        <button type="button" id="tab-all-comments" onclick="switchCommentScope(false)"
+                                class="ctrl-btn border-0 px-3 py-1 rounded-md">
+                            All Show
+                        </button>
+                    </div>
+                </div>
+                {% if current_user.is_authenticated %}
+                <form id="comment-form" class="mb-5">
+                    <textarea id="comment-input" rows="3" maxlength="5000"
+                              placeholder="Discuss {{ show.name }} S{{ season }}E{{ episode }}…"
+                              class="w-full bg-white/5 border border-white/10 text-white px-4 py-3 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"></textarea>
+                    <div class="flex justify-end mt-2">
+                        <button type="submit"
+                                class="bg-[var(--accent)] hover:bg-[var(--accent-hi)] text-black font-semibold px-5 py-2 rounded-lg text-xs transition-colors">
+                            Post Comment
+                        </button>
+                    </div>
+                </form>
+                {% else %}
+                <p class="text-xs text-[var(--text-mid)] mb-4">
+                    <a href="/login" class="text-[var(--accent)] hover:underline">Log in</a> to join the discussion.
+                </p>
+                {% endif %}
+                <div id="comments-message" class="hidden mb-3 text-sm"></div>
+                <div id="media-comments-list">
+                    <p class="text-[var(--text-mid)] text-center py-6 text-sm">Loading comments…</p>
+                </div>
+            </div>
         </div>
 
         <!-- Right: episode sidebar -->
@@ -356,18 +501,18 @@
 <div id="next-ep-banner">
     <div class="flex items-start justify-between mb-3">
         <div>
-            <p class="text-xs text-[var(--text-mid)] uppercase tracking-wide">Up Next</p>
+            <p class="text-xs text-[var(--text-mid)] uppercase tracking-wide" id="next-ep-heading">Up Next</p>
             <p class="text-white font-semibold text-sm mt-0.5" id="next-ep-label">Next Episode</p>
         </div>
-        <button onclick="document.getElementById('next-ep-banner').classList.remove('show')"
+        <button onclick="dismissNextBanner()"
                 class="text-[var(--text-mid)] hover:text-white text-xs">✕</button>
     </div>
     <div class="flex gap-3">
         <button onclick="playNextEpisode()"
-                class="flex-1 bg-[var(--accent)] hover:bg-[var(--accent-hi)] text-white text-sm py-2 rounded-lg transition-colors font-medium">
+                class="flex-1 bg-[var(--accent)] hover:bg-[var(--accent-hi)] text-black text-sm py-2 rounded-lg transition-colors font-semibold">
             <i class="fas fa-play mr-1"></i> Play Now
         </button>
-        <button onclick="document.getElementById('next-ep-banner').classList.remove('show')"
+        <button onclick="dismissNextBanner()"
                 class="bg-gray-700 hover:bg-gray-600 text-white text-sm px-3 py-2 rounded-lg transition-colors">
             Skip
         </button>
@@ -384,27 +529,44 @@
      shared DOM-safety helpers itself. Before the inline script so
      window.FrameIQDOM exists when this script is parsed. -->
 <script src="{{ url_for('static', filename='js/dom-safety.js') }}"></script>
+<script src="{{ url_for('static', filename='js/watch-player.js') }}"></script>
+<script src="{{ url_for('static', filename='js/media-comments.js') }}"></script>
 
 <script>
-    // F38: shared DOM-safety helpers. base.html now loads dom-safety.js
-    // BEFORE the content block, so this is defined at parse time.
+    // F38: shared DOM-safety helpers.
     const DOM = window.FrameIQDOM;
 
-    const TMDB_ID    = {{ tmdb_id }};
-    const MEDIA_TYPE = '{{ media_type }}';
-    const CUR_SEASON = {{ season }};
-    const CUR_EP     = {{ episode }};
-    const IS_AUTH    = {{ 'true' if current_user.is_authenticated else 'false' }};
-    const SOURCES = {{ sources | tojson }};
+    const TMDB_ID         = {{ tmdb_id }};
+    const MEDIA_TYPE      = '{{ media_type }}';
+    const CUR_SEASON      = {{ season }};
+    const CUR_EP          = {{ episode }};
+    const IS_AUTH         = {{ 'true' if current_user.is_authenticated else 'false' }};
+    const SOURCES         = {{ sources | tojson }};
+    const ALLOWED_ORIGINS = {{ (allowed_origins or []) | tojson }};
+    const INITIAL_RESUME  = {{ resume_time | default(0) }};
+    const SHOW_SEASONS    = {{ (show.seasons or []) | tojson }};
 
-    let allEpisodes     = {};   // season → [episode]
+    let allEpisodes     = {};   // season -> [episode]
     let watchedEps      = new Set(); // "s-e" keys
     let nextEp          = null;
-    let lastSaved       = 0;
-    let currentProgress = 0;
-    let idleTimer       = null;
+    let prevEp          = null;
+    let countdownTimer  = null;
 
-    const frame = document.getElementById('player-frame');
+    const playerCtrl = window.FrameIQWatchPlayer ? window.FrameIQWatchPlayer.createController({
+        tmdbId: TMDB_ID,
+        mediaType: 'tv',
+        season: CUR_SEASON,
+        episode: CUR_EP,
+        isAuth: IS_AUTH,
+        sources: Array.isArray(SOURCES) ? SOURCES : [],
+        activeProvider: {{ active_provider | tojson }},
+        allowedOrigins: Array.isArray(ALLOWED_ORIGINS) ? ALLOWED_ORIGINS : [],
+        initialResume: Number(INITIAL_RESUME) || 0,
+        onAutoComplete: () => markWatched(true),
+        onNearEnd: (ended) => showNextEpisodeBanner(Boolean(ended)),
+        onNextEpisode: () => playNextEpisode(),
+        onPrevEpisode: () => playPrevEpisode(),
+    }) : null;
 
     function escHtml(s) {
         return String(s)
@@ -412,45 +574,67 @@
             .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
-    // ── Player skeleton → hide on iframe load ────────────────────
-    frame.addEventListener('load', () => {
-        document.getElementById('player-skeleton').style.display = 'none';
-    });
+    function switchSource(key) { if (playerCtrl) playerCtrl.switchSource(key); }
+    function toggleTheater(on) { if (playerCtrl) playerCtrl.toggleTheater(on); }
+    function showToast(msg)    { if (playerCtrl) playerCtrl.showToast(msg); }
+    function getCsrf()         { return playerCtrl ? playerCtrl.getCsrf() : ''; }
 
-    // ── Source switching ─────────────────────────────────────────
-    function switchSource(key) {
-        const src = SOURCES.find(s => s.key === key);
-        if (!src || frame.src === src.url) return;
-
-        document.getElementById('player-skeleton').style.display = 'flex';
-        frame.src = src.url;
-
-        document.querySelectorAll('#source-switcher .src-btn')
-            .forEach(b => b.classList.toggle('active', b.dataset.key === key));
+    function switchCommentScope(episodeOnly) {
+        const epTab = document.getElementById('tab-ep-comments');
+        const allTab = document.getElementById('tab-all-comments');
+        if (epTab) epTab.classList.toggle('active', episodeOnly);
+        if (allTab) allTab.classList.toggle('active', !episodeOnly);
+        if (window.commentsManager) window.commentsManager.setEpisodeFilter(episodeOnly);
     }
 
-    // ── Theater mode ─────────────────────────────────────────────
-    function toggleTheater(on) {
-        const enable = on === undefined ? !document.body.classList.contains('theater') : on;
-        document.body.classList.toggle('theater', enable);
-        if (!enable) document.body.classList.remove('idle-cursor');
+    function updateAutoNextBtn() {
+        const btn = document.getElementById('autonext-btn');
+        if (!btn || !playerCtrl) return;
+        const on = playerCtrl.isAutoNextEnabled();
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
 
-    document.addEventListener('mousemove', () => {
-        if (!document.body.classList.contains('theater')) return;
-        document.body.classList.remove('idle-cursor');
-        clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => document.body.classList.add('idle-cursor'), 2500);
-    });
+    function toggleAutoNext() {
+        if (!playerCtrl) return;
+        const next = !playerCtrl.isAutoNextEnabled();
+        playerCtrl.setAutoNextEnabled(next);
+        updateAutoNextBtn();
+        showToast(next ? 'Auto-Next ON' : 'Auto-Next OFF');
+    }
 
-    // ── Keyboard shortcuts ───────────────────────────────────────
-    document.addEventListener('keydown', (e) => {
-        if (/input|textarea/i.test(e.target.tagName)) return;
-        if (e.key === 'Escape') return toggleTheater(false);
-        if (e.key.toLowerCase() === 't') return toggleTheater();
-        const n = parseInt(e.key, 10);
-        if (n >= 1 && n <= SOURCES.length) switchSource(SOURCES[n - 1].key);
-    });
+    function dismissNextBanner() {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+        document.getElementById('next-ep-banner')?.classList.remove('show');
+    }
+
+    function showNextEpisodeBanner(autoCountdown) {
+        if (!nextEp) return;
+        const banner = document.getElementById('next-ep-banner');
+        const label = document.getElementById('next-ep-label');
+        const heading = document.getElementById('next-ep-heading');
+        if (!banner || !label) return;
+
+        label.textContent = `S${nextEp.season} · E${nextEp.episode} ${nextEp.name ? '· ' + nextEp.name : ''}`;
+        if (heading) heading.textContent = 'Up Next';
+        banner.classList.add('show');
+
+        clearInterval(countdownTimer);
+        if (autoCountdown && playerCtrl && playerCtrl.isAutoNextEnabled()) {
+            let secs = 8;
+            if (heading) heading.textContent = `Up Next · Playing in ${secs}s`;
+            countdownTimer = setInterval(() => {
+                secs -= 1;
+                if (secs <= 0) {
+                    clearInterval(countdownTimer);
+                    playNextEpisode();
+                    return;
+                }
+                if (heading) heading.textContent = `Up Next · Playing in ${secs}s`;
+            }, 1000);
+        }
+    }
 
     // ── Load episodes for a season ───────────────────────────────
     async function loadSeason(season) {
@@ -521,14 +705,31 @@
         const activeEl = list.querySelector('.ep-item.active');
         if (activeEl) activeEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
 
-        // Find next episode
-        const curIdx = eps.findIndex(e => e.episode_number === CUR_EP);
-        if (season === CUR_SEASON && curIdx !== -1 && curIdx + 1 < eps.length) {
-            nextEp = { season, episode: eps[curIdx + 1].episode_number, name: eps[curIdx + 1].name || '' };
-        } else {
-            const seasons = {{ show.seasons | tojson }};
-            const nextSeason = seasons.find(s => s.season_number === season + 1);
-            if (nextSeason) nextEp = { season: season + 1, episode: 1, name: 'Episode 1' };
+        // Resolve adjacent episodes (previous + next) across seasons
+        if (season === CUR_SEASON) {
+            const curIdx = eps.findIndex(e => e.episode_number === CUR_EP);
+            const seasonsList = Array.isArray(SHOW_SEASONS) ? SHOW_SEASONS : [];
+
+            if (curIdx !== -1 && curIdx + 1 < eps.length) {
+                nextEp = { season, episode: eps[curIdx + 1].episode_number, name: eps[curIdx + 1].name || '' };
+            } else {
+                const nextSeason = seasonsList.find(s => s.season_number === season + 1);
+                if (nextSeason) nextEp = { season: season + 1, episode: 1, name: 'Episode 1' };
+            }
+
+            if (curIdx > 0) {
+                prevEp = { season, episode: eps[curIdx - 1].episode_number, name: eps[curIdx - 1].name || '' };
+            } else if (season > 1) {
+                const prevSeason = seasonsList.find(s => s.season_number === season - 1);
+                if (prevSeason && prevSeason.episode_count > 0) {
+                    prevEp = { season: season - 1, episode: prevSeason.episode_count, name: '' };
+                }
+            }
+
+            const prevBtn = document.getElementById('prev-ep-btn');
+            const nextBtn = document.getElementById('next-ep-btn');
+            if (prevBtn) prevBtn.disabled = !prevEp;
+            if (nextBtn) nextBtn.disabled = !nextEp;
         }
 
         updateWatchedCount();
@@ -566,12 +767,13 @@
         if (nextEp) navigateTo(nextEp.season, nextEp.episode);
     }
 
-    // ── Continue Watching: explicit ✓ Finished ────────────────────
-    // Intent-based: FrameIQ records WHICH episode was started (server-side
-    // on page open); the provider owns playback position. Finishing marks
-    // the episode watched via canonical TV tracking, removes it from
-    // Continue Watching, and promotes the next valid unwatched episode.
-    function markWatched() {
+    function playPrevEpisode() {
+        if (prevEp) navigateTo(prevEp.season, prevEp.episode);
+    }
+
+    // ── Continue Watching: explicit ✓ Finished (or 85%+ auto-complete) ──
+    function markWatched(isAuto) {
+        if (!IS_AUTH) return;
         fetch(`/api/continue-watching/tv/${TMDB_ID}/${CUR_SEASON}/${CUR_EP}/finish`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrf() },
@@ -581,75 +783,40 @@
         .then(res => {
             if (res.success) {
                 const btn = document.getElementById('mark-btn');
-                btn.classList.replace('bg-[var(--accent)]','bg-green-600');
-                btn.classList.replace('hover:bg-[var(--accent-hi)]','hover:bg-green-500');
-                btn.innerHTML = '<i class="fas fa-check-double"></i> Watched';
+                if (btn) {
+                    btn.classList.replace('bg-[var(--accent)]','bg-green-600');
+                    btn.classList.replace('hover:bg-[var(--accent-hi)]','hover:bg-green-500');
+                    btn.innerHTML = '<i class="fas fa-check-double"></i> Watched';
+                }
                 watchedEps.add(`${CUR_SEASON}-${CUR_EP}`);
                 if (allEpisodes[CUR_SEASON]) renderEpisodes(CUR_SEASON);
                 showToast(res.next
                     ? `✓ Watched — next: S${res.next.season}E${res.next.episode}`
-                    : '✓ Marked as watched');
+                    : (isAuto ? '✓ Auto-marked as watched (85%+)' : '✓ Marked as watched'));
+                if (!isAuto && nextEp) showNextEpisodeBanner(false);
             }
         })
-        .catch(() => showToast('Could not mark as watched'));
+        .catch(() => { if (!isAuto) showToast('Could not mark as watched'); });
     }
 
     // ── Watchlist (state-aware) ──────────────────────────────────
-    let inWatchlist = {{ 'true' if in_watchlist else 'false' }};
-    const wlBtn = document.getElementById('watchlist-btn');
-
-    function renderWatchlistBtn() {
-        if (!wlBtn) return;
-        wlBtn.className = 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ' +
-            (inWatchlist ? 'bg-green-600/90 hover:bg-green-500 text-white'
-                         : 'bg-white/10 hover:bg-white/20 text-white');
-        document.getElementById('watchlist-icon').className =
-            'fas ' + (inWatchlist ? 'fa-check' : 'fa-plus');
-        document.getElementById('watchlist-label').textContent =
-            inWatchlist ? 'In Watchlist' : 'Watchlist';
-    }
-
-    function toggleWatchlist() {
-        const url = inWatchlist
-            ? `/remove_from_watchlist/${TMDB_ID}/${MEDIA_TYPE}`
-            : `/add_to_watchlist/${TMDB_ID}/${MEDIA_TYPE}`;
-        fetch(url)
-            .then(r => { if (!r.ok) throw new Error(); })
-            .then(() => {
-                inWatchlist = !inWatchlist;
-                renderWatchlistBtn();
-                showToast(inWatchlist ? 'Added to watchlist' : 'Removed from watchlist');
-            })
-            .catch(() => showToast('Could not update watchlist'));
-    }
+    const wlCtrl = window.FrameIQWatchPlayer ? window.FrameIQWatchPlayer.initWatchlistToggle({
+        tmdbId: TMDB_ID,
+        mediaType: MEDIA_TYPE,
+        initialInWatchlist: {{ 'true' if in_watchlist else 'false' }},
+        showToast,
+    }) : null;
+    function toggleWatchlist() { if (wlCtrl) wlCtrl.toggle(); }
 
     // ── Share ────────────────────────────────────────────────────
     function sharePage() {
-        const url = window.location.href;
-        if (navigator.share) {
-            navigator.share({ title: {{ show.name | tojson }}, url }).catch(() => {});
-        } else {
-            navigator.clipboard.writeText(url)
-                .then(() => showToast('Link copied'))
-                .catch(() => showToast('Could not copy link'));
+        if (window.FrameIQWatchPlayer) {
+            window.FrameIQWatchPlayer.sharePage({{ show.name | tojson }}, showToast);
         }
     }
 
-    function getCsrf() {
-        const m = document.cookie.match(/csrf_token=([^;]+)/);
-        if (m) return m[1];
-        const meta = document.querySelector('meta[name="csrf-token"]');
-        return meta ? meta.content : '';
-    }
-
-    function showToast(msg) {
-        const t = document.getElementById('toast');
-        document.getElementById('toast-msg').textContent = msg;
-        t.classList.add('show');
-        setTimeout(() => t.classList.remove('show'), 3000);
-    }
-
     // ── Init ────────────────────────────────────────────────────
+    updateAutoNextBtn();
     loadSeason(CUR_SEASON);
     loadWatched();
 </script>

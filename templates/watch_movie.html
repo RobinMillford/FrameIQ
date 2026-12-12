@@ -80,7 +80,8 @@
             box-shadow: none;
         }
         body.theater nav, body.theater #info-section,
-        body.theater #recs-section, body.theater #backdrop-hero { display: none !important; }
+        body.theater #comments-section, body.theater #recs-section,
+        body.theater #backdrop-hero { display: none !important; }
         body.theater.idle-cursor { cursor: none; }
         body.theater.idle-cursor #theater-bar { opacity: 0; }
 
@@ -117,11 +118,23 @@
         }
         .rec-card:hover .play-overlay { opacity: 1; }
 
-        /* Source switcher buttons */
-        .src-btn { transition: all .15s; }
+        /* Source & control buttons */
+        .src-btn, .ctrl-btn { transition: all .15s; }
         .src-btn.active { background: #6366f1; color: white; box-shadow: 0 2px 12px rgba(99,102,241,.4); }
         .src-btn:not(.active) { background: rgba(255,255,255,.07); color: #9ca3af; }
         .src-btn:not(.active):hover { background: rgba(255,255,255,.14); color: white; }
+        .ctrl-btn { background: rgba(255,255,255,.06); color: #9ca3af; border: 1px solid rgba(255,255,255,.08); }
+        .ctrl-btn:hover { background: rgba(255,255,255,.14); color: white; }
+        .ctrl-btn.active { background: rgba(246,183,60,.18); color: #F6B73C; border-color: rgba(246,183,60,.45); }
+
+        /* Lights-out dimmer */
+        body.lights-off::before {
+            content: ''; position: fixed; inset: 0; z-index: 45;
+            background: rgba(0, 0, 0, .86);
+            pointer-events: none;
+            transition: opacity .25s;
+        }
+        body.lights-off #player-zone { position: relative; z-index: 55; }
 
         /* Toast */
         #toast {
@@ -135,7 +148,7 @@
         #toast.show { transform: translateY(0); opacity: 1; }
     </style>
 </head>
-<body>
+<body data-media-id="{{ tmdb_id }}" data-media-type="movie">
 
 <!-- ── Backdrop hero ── -->
 <div id="backdrop-hero">
@@ -194,22 +207,82 @@
         <span class="text-xs text-[var(--text-mid)] uppercase tracking-wide mr-1">Servers</span>
         {% for src in sources %}
         <button onclick="switchSource('{{ src.key }}')" data-key="{{ src.key }}"
+                title="{{ src.quality }}{% if src.notes %} · {{ src.notes }}{% endif %}"
                 class="src-btn text-xs px-3.5 py-1.5 rounded-full font-medium
                        {% if src.key == active_provider %}active{% endif %}">
-            {{ src.label }}
+            {{ src.label }}{% if src.reports %}<span class="srv-warn ml-1 text-[10px] text-amber-300" title="{{ src.reports }} issue report(s) in last 24h">⚠</span>{% endif %}
         </button>
         {% endfor %}
-        <button onclick="toggleTheater()" title="Theater mode (T)"
-                class="ml-auto flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-white/5 text-[var(--text-mid)] hover:bg-white/10 hover:text-white transition-colors">
-            <i class="fas fa-expand"></i><span class="hidden sm:inline">Theater</span>
-        </button>
+        <div class="ml-auto flex flex-wrap items-center gap-1.5">
+            <button id="resume-btn" onclick="playerCtrl.resumeSaved()" title="Jump to last saved timestamp"
+                    class="hidden ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
+                <i class="fas fa-history text-[var(--accent)]"></i><span id="resume-label">Resume</span>
+            </button>
+            <button id="subs-btn" onclick="playerCtrl.toggleSubtitlesMenu()" aria-expanded="false"
+                    title="Find external subtitles (OpenSubtitles / SubDL)"
+                    class="ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
+                <i class="far fa-closed-captioning"></i><span class="hidden sm:inline">Subtitles</span>
+            </button>
+            <button id="report-server-btn" onclick="playerCtrl.reportCurrentServer()"
+                    title="Report active server as broken &amp; switch to backup"
+                    class="ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
+                <i class="fas fa-flag text-amber-400"></i><span class="hidden md:inline">Report</span>
+            </button>
+            <button id="ad-shield-btn" onclick="playerCtrl.toggleAdShield()" aria-pressed="false"
+                    title="Ad Shield (S) — blocks embed popups &amp; redirects; turn off if a server refuses to play"
+                    class="ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
+                <i class="fas fa-shield-alt"></i><span class="hidden sm:inline">Ad Shield</span>
+                <span class="shield-state text-[10px] opacity-75">Off</span>
+            </button>
+            <button id="lights-btn" onclick="playerCtrl.toggleLights()" aria-pressed="false" title="Lights out (L)"
+                    class="ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
+                <i class="fas fa-lightbulb"></i><span class="hidden sm:inline">Lights</span>
+            </button>
+            <button onclick="toggleTheater()" title="Theater mode (T)"
+                    class="ctrl-btn flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full">
+                <i class="fas fa-expand"></i><span class="hidden sm:inline">Theater</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- External subtitles drawer -->
+    <div id="subtitles-drawer" class="hidden mb-3 bg-white/5 border border-white/10 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <span class="text-gray-300">
+            <i class="far fa-closed-captioning text-[var(--accent)] mr-1.5"></i>
+            Most servers have built-in CC inside the player. Need external <code class="bg-black/40 px-1 rounded">.srt</code> subtitles?
+        </span>
+        <div class="flex flex-wrap items-center gap-2">
+            <a href="https://www.opensubtitles.org/en/search2/sublanguageid-all/moviename-{{ movie.title | urlencode }}"
+               target="_blank" rel="noopener noreferrer"
+               class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors">
+                OpenSubtitles ↗
+            </a>
+            <a href="https://subdl.com/search/{{ movie.title | urlencode }}"
+               target="_blank" rel="noopener noreferrer"
+               class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors">
+                SubDL ↗
+            </a>
+        </div>
     </div>
 
     <!-- Player -->
     <div class="player-wrap rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/10">
-        <div id="player-skeleton">
+        <div id="player-skeleton" class="player-skeleton">
             <i class="fas fa-circle-notch fa-spin text-[var(--accent)] text-xl"></i>
             <p class="text-xs text-[var(--text-mid)]">Connecting to server…</p>
+            <div id="player-stall" class="hidden flex flex-col items-center gap-2 mt-2">
+                <p class="text-[11px] text-amber-300/90">Taking longer than usual…</p>
+                <div class="flex items-center gap-2">
+                    <button onclick="playerCtrl.tryNextSource()"
+                            class="text-xs px-3 py-1.5 rounded-lg bg-[var(--accent)] text-black font-semibold hover:opacity-90 transition-opacity">
+                        Try Next Server
+                    </button>
+                    <button onclick="playerCtrl.reloadCurrent()"
+                            class="text-xs px-3 py-1.5 rounded-lg bg-white/10 text-white hover:bg-white/20 transition-colors">
+                        Reload
+                    </button>
+                </div>
+            </div>
         </div>
         <iframe id="player-frame"
                 src="{{ embed_url }}"
@@ -219,8 +292,10 @@
         </iframe>
     </div>
     <p class="mt-2 text-[11px] text-[var(--text-mid)]">
-        If a server doesn't load or buffers, try another one above.
+        If a server buffers or shows popups, switch servers or enable <strong>Ad Shield</strong>.
         Shortcuts: <kbd class="bg-white/10 px-1 rounded">1–{{ sources|length }}</kbd> servers ·
+        <kbd class="bg-white/10 px-1 rounded">S</kbd> ad shield ·
+        <kbd class="bg-white/10 px-1 rounded">L</kbd> lights ·
         <kbd class="bg-white/10 px-1 rounded">T</kbd> theater
     </p>
 </div>
@@ -318,6 +393,36 @@
     </div>
 </div>
 
+<!-- ── Comments section ── -->
+<div id="comments-section" class="max-w-screen-2xl mx-auto px-4 pb-10 relative">
+    <div class="bg-black/40 border border-white/10 rounded-xl p-5 md:p-6">
+        <h2 class="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+            <i class="far fa-comments text-[var(--accent)]"></i> Community Discussion
+        </h2>
+        {% if current_user.is_authenticated %}
+        <form id="comment-form" class="mb-5">
+            <textarea id="comment-input" rows="3" maxlength="5000"
+                      placeholder="Share your thoughts about {{ movie.title }}…"
+                      class="w-full bg-white/5 border border-white/10 text-white px-4 py-3 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"></textarea>
+            <div class="flex justify-end mt-2">
+                <button type="submit"
+                        class="bg-[var(--accent)] hover:bg-[var(--accent-hi)] text-black font-semibold px-5 py-2 rounded-lg text-xs transition-colors">
+                    Post Comment
+                </button>
+            </div>
+        </form>
+        {% else %}
+        <p class="text-xs text-[var(--text-mid)] mb-4">
+            <a href="/login" class="text-[var(--accent)] hover:underline">Log in</a> to join the discussion.
+        </p>
+        {% endif %}
+        <div id="comments-message" class="hidden mb-3 text-sm"></div>
+        <div id="media-comments-list">
+            <p class="text-[var(--text-mid)] text-center py-6 text-sm">Loading comments…</p>
+        </div>
+    </div>
+</div>
+
 <!-- ── Recommendations carousel ── -->
 {% if movie.recommendations %}
 <div id="recs-section" class="max-w-screen-2xl mx-auto px-4 pb-12">
@@ -366,60 +471,35 @@
     <span id="toast-msg">Saved</span>
 </div>
 
+<script src="{{ url_for('static', filename='js/dom-safety.js') }}"></script>
+<script src="{{ url_for('static', filename='js/watch-player.js') }}"></script>
+<script src="{{ url_for('static', filename='js/media-comments.js') }}"></script>
 <script>
-    const TMDB_ID    = {{ tmdb_id }};
-    const MEDIA_TYPE = 'movie';
-    const IS_AUTH    = {{ 'true' if current_user.is_authenticated else 'false' }};
-    const SOURCES = {{ sources | tojson }};
+    const TMDB_ID         = {{ tmdb_id }};
+    const MEDIA_TYPE      = 'movie';
+    const IS_AUTH         = {{ 'true' if current_user.is_authenticated else 'false' }};
+    const SOURCES         = {{ sources | tojson }};
+    const ALLOWED_ORIGINS = {{ (allowed_origins or []) | tojson }};
+    const INITIAL_RESUME  = {{ resume_time | default(0) }};
 
-    let idleTimer = null;
-
-    // ── Player skeleton → hide on iframe load ────────────────────
-    const frame = document.getElementById('player-frame');
-    frame.addEventListener('load', () => {
-        document.getElementById('player-skeleton').style.display = 'none';
+    const playerCtrl = window.FrameIQWatchPlayer.createController({
+        tmdbId: TMDB_ID,
+        mediaType: MEDIA_TYPE,
+        isAuth: IS_AUTH,
+        sources: SOURCES,
+        activeProvider: {{ active_provider | tojson }},
+        allowedOrigins: ALLOWED_ORIGINS,
+        initialResume: INITIAL_RESUME,
+        onAutoComplete: () => markFinished(true),
     });
 
-    // ── Source switching ─────────────────────────────────────────
-    function switchSource(key) {
-        const src = SOURCES.find(s => s.key === key);
-        if (!src || frame.src === src.url) return;
+    function switchSource(key) { playerCtrl.switchSource(key); }
+    function toggleTheater(on) { playerCtrl.toggleTheater(on); }
+    function showToast(msg)    { playerCtrl.showToast(msg); }
+    function getCsrf()         { return playerCtrl.getCsrf(); }
 
-        // Re-show skeleton while the new server loads
-        document.getElementById('player-skeleton').style.display = 'flex';
-        frame.src = src.url;
-
-        document.querySelectorAll('#source-switcher .src-btn, #theater-bar .src-btn')
-            .forEach(b => b.classList.toggle('active', b.dataset.key === key));
-    }
-
-    // ── Theater mode ─────────────────────────────────────────────
-    function toggleTheater(on) {
-        const enable = on === undefined ? !document.body.classList.contains('theater') : on;
-        document.body.classList.toggle('theater', enable);
-        if (!enable) document.body.classList.remove('idle-cursor');
-    }
-
-    document.addEventListener('mousemove', () => {
-        if (!document.body.classList.contains('theater')) return;
-        document.body.classList.remove('idle-cursor');
-        clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => document.body.classList.add('idle-cursor'), 2500);
-    });
-
-    // ── Keyboard shortcuts ───────────────────────────────────────
-    document.addEventListener('keydown', (e) => {
-        if (/input|textarea/i.test(e.target.tagName)) return;
-        if (e.key === 'Escape') return toggleTheater(false);
-        if (e.key.toLowerCase() === 't') return toggleTheater();
-        const n = parseInt(e.key, 10);
-        if (n >= 1 && n <= SOURCES.length) switchSource(SOURCES[n - 1].key);
-    });
-
-    // ── Continue Watching: explicit ✓ Finished ────────────────────
-    // Intent-based: FrameIQ records WHAT was started (server-side on page
-    // open); the provider owns playback position. Completion is explicit.
-    function markFinished() {
+    // ── Continue Watching: explicit ✓ Finished (or 85%+ auto-complete) ──
+    function markFinished(isAuto) {
         if (!IS_AUTH) return;
         fetch('/api/continue-watching/movie/' + TMDB_ID + '/finish', {
             method: 'POST',
@@ -437,53 +517,26 @@
                     btn.disabled = true;
                     btn.innerHTML = '<i class="fas fa-check-double"></i> Watched';
                 }
-                showToast('✓ Marked as watched');
+                showToast(isAuto ? '✓ Auto-marked as watched (85%+)' : '✓ Marked as watched');
             }
         })
-        .catch(() => showToast('Could not mark as watched'));
+        .catch(() => { if (!isAuto) showToast('Could not mark as watched'); });
     }
     document.getElementById('finish-btn')
-        ?.addEventListener('click', markFinished);
+        ?.addEventListener('click', () => markFinished(false));
 
-    // ── Watchlist (state-aware) ──────────────────────────────────
-    let inWatchlist = {{ 'true' if in_watchlist else 'false' }};
-    const wlBtn     = document.getElementById('watchlist-btn');
-
-    function renderWatchlistBtn() {
-        if (!wlBtn) return;
-        wlBtn.className = 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ' +
-            (inWatchlist ? 'bg-green-600/90 hover:bg-green-500 text-white'
-                         : 'bg-white/10 hover:bg-white/20 text-white');
-        document.getElementById('watchlist-icon').className =
-            'fas ' + (inWatchlist ? 'fa-check' : 'fa-plus');
-        document.getElementById('watchlist-label').textContent =
-            inWatchlist ? 'In Watchlist' : 'Watchlist';
-    }
-
-    function toggleWatchlist() {
-        const url = inWatchlist
-            ? `/remove_from_watchlist/${TMDB_ID}/${MEDIA_TYPE}`
-            : `/add_to_watchlist/${TMDB_ID}/${MEDIA_TYPE}`;
-        fetch(url)
-            .then(r => { if (!r.ok) throw new Error(); })
-            .then(() => {
-                inWatchlist = !inWatchlist;
-                renderWatchlistBtn();
-                showToast(inWatchlist ? 'Added to watchlist' : 'Removed from watchlist');
-            })
-            .catch(() => showToast('Could not update watchlist'));
-    }
+    // ── Watchlist ────────────────────────────────────────────────
+    const wlCtrl = window.FrameIQWatchPlayer.initWatchlistToggle({
+        tmdbId: TMDB_ID,
+        mediaType: MEDIA_TYPE,
+        initialInWatchlist: {{ 'true' if in_watchlist else 'false' }},
+        showToast,
+    });
+    function toggleWatchlist() { wlCtrl.toggle(); }
 
     // ── Share ────────────────────────────────────────────────────
     function sharePage() {
-        const url = window.location.href;
-        if (navigator.share) {
-            navigator.share({ title: {{ movie.title | tojson }}, url }).catch(() => {});
-        } else {
-            navigator.clipboard.writeText(url)
-                .then(() => showToast('Link copied'))
-                .catch(() => showToast('Could not copy link'));
-        }
+        window.FrameIQWatchPlayer.sharePage({{ movie.title | tojson }}, showToast);
     }
 
     // ── Recommendations carousel ─────────────────────────────────
@@ -491,26 +544,8 @@
         const strip = document.getElementById('recs-strip');
         if (strip) strip.scrollBy({ left: dir * 480, behavior: 'smooth' });
     }
-
-    function getCsrf() {
-        const m = document.cookie.match(/csrf_token=([^;]+)/);
-        if (m) return m[1];
-        const meta = document.querySelector('meta[name="csrf-token"]');
-        return meta ? meta.content : '';
-    }
-
-    function showToast(msg) {
-        const t = document.getElementById('toast');
-        document.getElementById('toast-msg').textContent = msg;
-        t.classList.add('show');
-        setTimeout(() => t.classList.remove('show'), 3000);
-    }
 </script>
     <!-- Chrome: CineBot slide-over + toasts -->
-    <!-- F38: chrome.js renders third-party TMDb titles and poster
-         paths through the shared DOM-safety helpers, so it must be
-         loaded first. This page does not extend base.html. -->
-    <script src="{{ url_for('static', filename='js/dom-safety.js') }}"></script>
     <script src="{{ url_for('static', filename='js/chrome.js') }}"></script>
 </body>
 </html>

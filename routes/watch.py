@@ -15,7 +15,8 @@ from flask_login import login_required, current_user
 from models import db, MediaItem, user_watchlist
 from extensions import limiter
 from api.stream_providers import (
-    PROVIDERS, DEFAULT_PROVIDER, get_sources,
+    PROVIDERS, DEFAULT_PROVIDER, ALLOWED_ORIGINS, get_sources,
+    report_server_issue,
 )
 from utils.request_guard import expensive_page_limit
 from api import continue_watching as cw
@@ -25,6 +26,19 @@ logger = logging.getLogger(__name__)
 
 
 # ── Page routes ──────────────────────────────────────────────────────────────
+
+def _parse_resume_seconds(args):
+    """Parse optional non-negative resume offset (seconds) from query args."""
+    raw = args.get('t') if args.get('t') is not None else args.get('resume')
+    if raw is None:
+        return 0
+    try:
+        secs = int(float(raw))
+    except (TypeError, ValueError):
+        return 0
+    # Bound to 24h to ignore absurd query strings
+    return max(0, min(secs, 86400))
+
 
 def _is_in_watchlist(tmdb_id, media_type):
     """Whether the current user already has this TMDb item watchlisted."""
@@ -72,7 +86,8 @@ def watch_movie(tmdb_id):
     provider = request.args.get('provider', DEFAULT_PROVIDER)
     if provider not in PROVIDERS:
         provider = DEFAULT_PROVIDER
-    sources = get_sources('movie', tmdb_id)
+    resume_time = _parse_resume_seconds(request.args)
+    sources = get_sources('movie', tmdb_id, resume_time=resume_time)
     embed_url = next(
         (s['url'] for s in sources if s['key'] == provider), sources[0]['url']
     )
@@ -80,6 +95,8 @@ def watch_movie(tmdb_id):
                            movie=movie, tmdb_id=tmdb_id,
                            sources=sources, active_provider=provider,
                            embed_url=embed_url,
+                           allowed_origins=ALLOWED_ORIGINS,
+                           resume_time=resume_time,
                            in_watchlist=_is_in_watchlist(tmdb_id, 'movie'))
 
 
@@ -116,9 +133,11 @@ def watch_tv(tmdb_id, season, episode):
     provider = request.args.get('provider', DEFAULT_PROVIDER)
     if provider not in PROVIDERS:
         provider = DEFAULT_PROVIDER
+    resume_time = _parse_resume_seconds(request.args)
     # Always build TV-style embeds here, even when type=anime
     sources = get_sources(
         'tv', tmdb_id, season=season, episode=episode,
+        resume_time=resume_time,
     )
     embed_url = next(
         (s['url'] for s in sources if s['key'] == provider), sources[0]['url']
@@ -129,6 +148,8 @@ def watch_tv(tmdb_id, season, episode):
                            media_type=media_type,
                            sources=sources, active_provider=provider,
                            embed_url=embed_url,
+                           allowed_origins=ALLOWED_ORIGINS,
+                           resume_time=resume_time,
                            in_watchlist=_is_in_watchlist(tmdb_id, media_type))
 
 
@@ -143,6 +164,34 @@ def continue_watching_list():
     """Canonical Continue Watching entries for the current user."""
     entries = cw.continue_watching_entries(current_user.id)
     return jsonify({'items': entries}), 200
+
+
+@watch_bp.route('/api/watch/report-server', methods=['POST'])
+@limiter.limit("20 per minute")
+def report_watch_server():
+    """Record a broken/buffering server report for a title."""
+    data = request.get_json(silent=True) or {}
+    provider = (data.get('provider') or '').strip()
+    media_type = (data.get('media_type') or 'movie').strip()
+    try:
+        tmdb_id = int(data.get('tmdb_id'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid tmdb_id'}), 400
+    if provider not in PROVIDERS:
+        return jsonify({'error': 'Unknown provider'}), 400
+    if media_type not in ('movie', 'tv', 'anime') or tmdb_id <= 0:
+        return jsonify({'error': 'Invalid media reference'}), 400
+
+    reports = report_server_issue(provider, media_type, tmdb_id)
+    logger.warning(
+        "Watch server reported: provider=%s media=%s:%s reports_24h=%s",
+        provider, media_type, tmdb_id, reports,
+    )
+    return jsonify({
+        'success': True,
+        'provider': provider,
+        'reports': reports,
+    }), 200
 
 
 @watch_bp.route('/api/continue-watching/movie/<int:tmdb_id>/start',
