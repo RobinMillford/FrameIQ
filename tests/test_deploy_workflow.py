@@ -860,10 +860,10 @@ def test_sync_workflow_script_is_packaged_in_web_image(sync_scripts):
     assert "docker compose exec" not in script
 
 
-def test_sync_workflow_keeps_schedule_timeout_and_failfast(sync_raw, sync_scripts):
+def test_sync_workflow_keeps_manual_trigger_timeout_and_failfast(sync_raw, sync_scripts):
     wf = _load(_SYNC)
     on = wf["on"]
-    assert "schedule" in on and on["schedule"][0]["cron"] == "30 2 * * *"
+    assert "schedule" not in on
     assert "workflow_dispatch" in on
     step = next(s for s in wf["jobs"]["sync-releases"]["steps"]
                 if s.get("name") == "Run sync")
@@ -1465,11 +1465,15 @@ def test_destructive_authorization_is_absent_from_the_normal_deploy(deploy):
 
 # ── release-sync readiness ──────────────────────────────────────────────────
 
-def test_sync_keeps_its_schedule_and_manual_trigger():
+def test_sync_keeps_its_manual_trigger_and_vps_cron():
     workflow = _load(_SYNC)
     on = workflow[True] if True in workflow else workflow["on"]
-    assert on["schedule"][0]["cron"] == "30 2 * * *"
+    assert "schedule" not in on
     assert "workflow_dispatch" in on
+    cron_installer = Path("scripts/install_vps_cron.sh").read_text()
+    runner = Path("scripts/run_nightly_maintenance.sh").read_text()
+    assert "30 8 * * *" in cron_installer
+    assert "sync_watchlist_release_data.py" in runner
 
 
 def test_sync_does_not_bypass_the_schema_guard():

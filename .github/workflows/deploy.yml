@@ -98,6 +98,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          timeout: 60s
           command_timeout: 10m
           script_stop: true
           script: |
@@ -125,6 +126,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          timeout: 60s
           command_timeout: 30m
           script_stop: true
           envs: VERIFIED_SHA,SMOKE_TEST_USERNAME,SMOKE_TEST_PASSWORD
@@ -773,6 +775,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          timeout: 60s
           script_stop: true
           command_timeout: 40m
           script: |

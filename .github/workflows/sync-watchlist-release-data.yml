@@ -1,8 +1,11 @@
+# Daily schedule (02:30 UTC / 08:30 AM Asia/Dhaka) runs directly on the VPS via
+# scripts/install_vps_cron.sh + scripts/run_nightly_maintenance.sh so GitHub
+# Actions does not waste runner minutes or auto-disable on 60-day inactivity.
+# Manual triggers remain available below via workflow_dispatch.
+
 name: Sync Watchlist Release Data
 
 on:
-  schedule:
-    - cron: '30 2 * * *'   # daily, after the TV episode sync (02:00 UTC)
   workflow_dispatch:
   push:
     branches: [main]

@@ -53,7 +53,7 @@ VERIFIED_PINS = {
 
 #: Total external ``uses:`` references across every workflow. Guards against a
 #: pin being "fixed" by deleting the step that needed it.
-EXPECTED_TOTAL_USES = 15
+EXPECTED_TOTAL_USES = 16
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 

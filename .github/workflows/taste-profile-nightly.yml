@@ -1,9 +1,12 @@
 # Nightly Taste Profiles + Director Enrichment + Feedback Analytics
 # (Feature #6, Phases 9–11; Feature #7, Phase 18)
 #
-# Scheduler: GitHub Actions cron (UTC only — do not assume the UI shows
-# local time). Schedule: 19:30 UTC daily = 01:30 AM Bangladesh Standard
-# Time (UTC+6, no DST) — outside the busiest interactive evening window.
+# Scheduler: VPS cron/systemd via scripts/install_vps_cron.sh +
+# scripts/run_nightly_maintenance.sh (19:30 UTC daily == 01:30 AM Asia/Dhaka,
+# UTC+6, no DST — outside the busiest interactive evening window). GitHub
+# Actions `schedule:` was removed so runs do not drift by 14+ hours or trigger
+# GitHub's 60-day inactivity workflow auto-disable; `workflow_dispatch` remains
+# for on-demand runs from the Actions UI.
 #
 # Execution model: this workflow ONLY orchestrates over SSH. All work
 # happens inside the existing production web container. There is no cron
@@ -33,9 +36,6 @@
 name: Nightly Taste Profiles
 
 on:
-  schedule:
-    # 19:30 UTC daily == 01:30 AM Asia/Dhaka (UTC+6)
-    - cron: '30 19 * * *'
   workflow_dispatch:
 
 permissions:
