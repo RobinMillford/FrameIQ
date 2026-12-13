@@ -1,9 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/RobinMillford/FrameIQ/main/static/images/logo-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/RobinMillford/FrameIQ/main/static/images/logo-light.svg">
-    <img alt="FrameIQ" width="180" src="https://raw.githubusercontent.com/RobinMillford/FrameIQ/main/static/images/logo-dark.svg">
-  </picture>
+  <img alt="FrameIQ" width="220" src="static/images/frameiq-logo.png">
 </p>
 
 <h1 align="center">FrameIQ</h1>
@@ -52,7 +48,7 @@ Built for people who care about what they watch — and want an intelligent comp
 - Episode-by-episode progress with timestamps
 - **Batch season operations** — mark entire seasons watched
 - **Smart completion** — only marks *Completed* when TMDb confirms series ended
-- **Upcoming Episodes calendar** — 60-day view, auto-synced daily
+- **Upcoming Episodes calendar** — 60-day view, nightly VPS cron sync
 - Continue Watching row with resume points
 
 ### 👥 Social Layer
@@ -63,9 +59,11 @@ Built for people who care about what they watch — and want an intelligent comp
 - Suggested follows based on taste overlap
 
 ### ▶️ Inline Watching
-- Stream movies & episodes directly — no redirects
-- **Resume playback** with per-title progress persistence
-- Auto-logs diary entry at 85% completion
+- Stream movies & TV episodes directly — multi-server failover (`VidKing`, `Rive`, `Vidy`, `1Embed`) with community server health reporting
+- **Ad Shield** (`sandbox` toggle), theater mode, and keyboard shortcuts (`T`, `F`)
+- **Resume playback** with per-title progress persistence and automatic next-episode countdown
+- Auto-logs diary entry at 85% completion (when supported by player `postMessage` events)
+- Integrated episode/title comments drawer and subtitle lookup (`OpenSubtitles`, `SubDL`)
 - Full watch history with timestamps
 
 ### 🔍 Discovery & Search
@@ -140,7 +138,7 @@ User message
 | **Auth** | Google OAuth 2.0 (Authlib) + Flask-Login + Flask-WTF CSRF |
 | **Frontend** | Jinja2, Tailwind CSS, Vanilla JS (ESM), Chart.js, Lucide icons |
 | **Media APIs** | TMDb, Cloudinary (avatars), NewsAPI |
-| **Streaming** | Rive, VidKing, Vidy, 1Embed providers |
+| **Streaming** | VidKing, Rive, Vidy, 1Embed (multi-server failover) |
 | **Infra** | Docker Compose, systemd-nginx (reverse proxy), GitHub Actions |
 | **Observability** | Langfuse-ready, structured logging |
 
@@ -157,7 +155,7 @@ User message
 - **Radii:** 4 / 6 / 10px — sharp, broadcast-grade
 - **Film grain** overlay + **projector beam/dust** atmosphere
 
-All 47 templates unified on a single design token system. Zero Poppins, zero indigo/violet, zero unused dependencies.
+All templates unified on a single design token system. Zero Poppins, zero indigo/violet, zero unused dependencies.
 
 ---
 
@@ -284,7 +282,6 @@ volume across restarts and rebuilds.
 | `WEB_WORKERS` / `WEB_THREADS` | ⭕ | Gunicorn sizing (defaults 2 / 4 — do not raise blindly) |
 | `FLASK_DEBUG` | ⭕ | Never `true` in production |
 | `MAIL_SERVER` / `MAIL_*` | ⭕ | Password reset emails |
-| `RATELIMIT_STORAGE_URI` | ⭕ | Redis for rate limiting (defaults to memory) |
 
 ---
 
@@ -297,7 +294,7 @@ FrameIQ/
 ├── extensions.py               # Flask extensions (limiter, mail, db)
 ├── requirements.txt
 │
-├── routes/                     # 28 Flask blueprints (one per domain)
+├── routes/                     # Flask blueprints (one per domain)
 │   ├── auth.py                 # Login, register, password reset
 │   ├── main.py                 # Home, search, news, tonights-pick
 │   ├── details.py              # Movie / TV detail pages
@@ -326,18 +323,23 @@ FrameIQ/
 │   ├── stream_providers.py     # Embed providers (Rive, VidKing, Vidy, 1Embed)
 │   └── chatbot.py              # LLM helpers
 │
-├── templates/                  # 47 Jinja2 templates (unified on base.html)
+├── templates/                  # Jinja2 templates & shared partials/
 ├── static/
-│   ├── css/                    # tokens.css, chrome.css, detail.css, projector.css
-│   ├── js/                     # chat-page.js, chrome.js, projector-dust.js
-│   └── images/
+│   ├── favicon*, site.webmanifest
+│   ├── css/                    # tokens.css, chrome.css, detail.css, projector.css, …
+│   ├── js/                     # chat-page.js, chrome.js, watch-player.js, …
+│   └── images/                 # frameiq-logo.png, SVG fallbacks
 │
-├── scripts/                    # Ops (excluded from Docker)
+├── scripts/                    # Ops & VPS cron (excluded from Docker)
+│   ├── install_vps_cron.sh
+│   ├── run_nightly_maintenance.sh
+│   ├── migrate.py
 │   ├── sync_upcoming_episodes.py
-│   └── collect_media.py
+│   ├── sync_watchlist_release_data.py
+│   └── compute_taste_profiles.py
 │
-├── migrates/                   # Manual schema migrations
-├── .github/workflows/          # ci-cd.yml, deploy.yml, sync-upcoming-episodes.yml
+├── migrates/                   # Versioned schema migrations
+├── .github/workflows/          # ci-cd.yml, deploy.yml, manual maintenance workflows
 ├── nginx/nginx.conf            # Reverse proxy + SSL
 ├── docker-compose.yml
 ├── Dockerfile
@@ -350,9 +352,9 @@ FrameIQ/
 
 | Workflow | Trigger | Actions |
 |----------|---------|---------|
-| **ci-cd.yml** | Push to `main`/`develop` | offline pytest + flake8 |
-| **deploy.yml** | Push to `main` (after CI pass) | SSH → VPS → `make deploy` |
-| **sync-upcoming-episodes.yml** | Daily 02:00 UTC | Sync TMDb → PostgreSQL |
+| **ci-cd.yml** | Push to `main`/`develop`/`master-feature-roadmap`, PRs to `main` | Offline `pytest` (with Playwright browser checks) + `flake8`; `postgres-migrations` on `main`/PRs |
+| **deploy.yml** | `workflow_run` on green `CI` (`main`) / manual dispatch | SSH → VPS → migrations (`scripts/migrate.py upgrade`) → recreate `web` |
+| **sync-upcoming-episodes.yml**, **sync-watchlist-release-data.yml**, **taste-profile-nightly.yml** | Manual (`workflow_dispatch`) | On-demand fallback triggers; scheduled nightly runs execute on VPS cron via `scripts/install_vps_cron.sh` |
 
 **VPS:** Self-hosted PostgreSQL 16, Docker Compose, system nginx, nightly `pg_dump` backups, certbot SSL.
 

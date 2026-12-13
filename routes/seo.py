@@ -4,9 +4,17 @@ The sitemap intentionally contains only static, curated URLs. It never
 enumerates TMDB IDs — doing so would create millions of crawlable expensive
 detail URLs.
 """
-from flask import Blueprint, Response, request
+from flask import Blueprint, Response, current_app, request, send_from_directory
 
 seo_bp = Blueprint('seo', __name__)
+
+
+@seo_bp.route('/favicon.ico')
+def favicon():
+    """Serve the root /favicon.ico request cleanly without a 404."""
+    return send_from_directory(
+        current_app.static_folder, 'favicon.ico', mimetype='image/x-icon'
+    )
 
 
 @seo_bp.route('/robots.txt')

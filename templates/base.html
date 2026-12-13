@@ -9,7 +9,7 @@
        it — if it is only defined later in <body>, the module bails and the
        For You rail shows permanent skeletons). #}
     <script>window.__IS_AUTH__ = {{ 'true' if current_user.is_authenticated else 'false' }};</script>
-    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+{% include "partials/favicon_head.html" %}
     <title>{% block title %}FrameIQ — Your Film Brain{% endblock %}</title>
 
     {# F13 — single metadata contract. A page opts in by defining `meta` at the

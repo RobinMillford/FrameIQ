@@ -10,7 +10,7 @@
        token -- there is no base.html fetch patch here to supply one. Same
        convention and placement as the other standalone templates. #}}
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+{% include "partials/favicon_head.html" %}
     <title>{{ actor.name|default('Actor Details') }} - FrameIQ</title>
     {# F13 — public person page. Rendered through the same metadata contract as
        every other page. No birth date / place of birth / biography is promoted

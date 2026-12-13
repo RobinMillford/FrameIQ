@@ -9,6 +9,7 @@
        account-import POSTs send an empty CSRF header and are rejected 400 in
        production. #}
     <meta name="csrf-token" content="{{ csrf_token() }}">
+{% include "partials/favicon_head.html" %}
     <title>Edit Profile - FrameIQ</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
