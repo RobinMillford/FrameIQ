@@ -9,6 +9,7 @@
        token -- there is no base.html fetch patch here to supply one. Same
        convention and placement as the other standalone templates. #}}
     <meta name="csrf-token" content="{{ csrf_token() }}">
+{% include "partials/favicon_head.html" %}
     <title>Genre Not Found</title>
 </head>
 <body>
